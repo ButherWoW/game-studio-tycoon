@@ -13,6 +13,7 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local CameraConfig = require(ReplicatedStorage.Shared.Config.Camera)
+local InteriorFinishes = require(ReplicatedStorage.Shared.Config.InteriorFinishes)
 local Upgrades = require(ReplicatedStorage.Shared.Config.Upgrades)
 local StudioLayout = require(ReplicatedStorage.Shared.StudioLayout)
 local ClientState = require(script.Parent.Parent.ClientState)
@@ -21,6 +22,8 @@ local Ui = require(script.Parent.Parent.Ui)
 local MENU_SLOT = 10
 -- Атрибут игрока (только у себя, на сервер не уходит): включён ли авто-вид при посадке за ПК
 local AUTO_ATTRIBUTE = "AutoStudioView"
+-- Атрибут игрока (ClientSettings, настройка wallFade): стены оболочки тоже полупрозрачные
+local WALL_FADE_ATTRIBUTE = "WallFade"
 -- Как часто проверять, не сменил ли игрок этаж (лифт), пока включён вид студии
 local FLOOR_POLL = 0.3
 
@@ -94,6 +97,21 @@ end
 
 -- ===== Прозрачность передних стен и потолка =====
 
+-- Стена оболочки текущего этажа (гараж: Garage / GarageWalls, в т.ч. клоны отделки; офис: Office / Floor /
+-- Skyscraper): высокая вертикальная деталь модели-оболочки прямо на участке. Клон отделки носит классическое
+-- имя (PlotService.placeModel), поэтому достаточно InteriorFinishes.SHELLS. Верхние этажи отсекает fadeFor
+-- раньше (они спрятаны), потолок/крыша — тонкие по Y, их не считаем стенами и прозрачность им остаётся.
+local function isShellWall(plot: BasePart, part: BasePart): boolean
+	if part.Size.Y <= CameraConfig.frontMinHeight then
+		return false
+	end
+	local node: Instance? = part
+	while node and node.Parent ~= plot do
+		node = node.Parent
+	end
+	return node ~= nil and node:IsA("Model") and InteriorFinishes.SHELLS[node.Name] ~= nil
+end
+
 -- Сколько прозрачности дать детали: nil — не трогать, 1 — этаж выше текущего (спрятать)
 local function fadeFor(plot: BasePart, part: BasePart): number?
 	if part == plot then
@@ -109,6 +127,11 @@ local function fadeFor(plot: BasePart, part: BasePart): number?
 	-- Сотрудники и прочие персонажи на участке — не стены
 	local model = part:FindFirstAncestorOfClass("Model")
 	if model and model:FindFirstChildOfClass("Humanoid") then
+		return nil
+	end
+	-- Стены текущего этажа остаются непрозрачными (в гараже — оболочка Garage/GarageWalls*),
+	-- если игрок не включил «Прозрачные стены» (атрибут WallFade из ClientSettings)
+	if height >= 0 and player:GetAttribute(WALL_FADE_ATTRIBUTE) ~= true and isShellWall(plot, part) then
 		return nil
 	end
 	if height > CameraConfig.fadeHeight then
@@ -426,6 +449,15 @@ function StudioCamera.start()
 	-- Участок поменялся (переезд на другой участок) — уходим из вида, чтобы не смотреть на чужой
 	player:GetAttributeChangedSignal("PlotName"):Connect(function()
 		StudioCamera.exit()
+	end)
+
+	-- Переключил «Прозрачные стены» на ходу: пересчитываем прозрачность участка
+	player:GetAttributeChangedSignal(WALL_FADE_ATTRIBUTE):Connect(function()
+		local plot = activePlot
+		if active and plot then
+			restoreParts()
+			fadePlot(plot)
+		end
 	end)
 
 	-- Поехал на лифте, пока смотришь сверху: показываем новый этаж
