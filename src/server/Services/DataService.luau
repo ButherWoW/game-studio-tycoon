@@ -113,6 +113,9 @@ export type Profile = {
 	features: { seen: { [string]: boolean }, init: boolean },
 	-- Обучение по ходу игры (GuideService, Config/Guides): прочитанные карточки «Как это работает»
 	guides: { seen: { [string]: boolean }, init: boolean },
+	-- Вступление для новичка (IntroService, 4 экрана): true — игрок его прошёл или пропустил.
+	-- Старые сохранения: у кого уже есть выпущенные игры, сервер ставит true сам
+	introSeen: boolean,
 	processedReceipts: { [string]: boolean },
 	receiptLog: { string }, -- порядок квитанций, чтобы удалять самые старые
 	lastLogout: number,
@@ -223,6 +226,7 @@ local function defaultProfile(): Profile
 		gotw = defaultGotw(),
 		features = { seen = {}, init = false },
 		guides = { seen = {}, init = false },
+		introSeen = false,
 		lastGame = nil,
 		construction = nil,
 		processedReceipts = {},
@@ -531,6 +535,21 @@ function DataService.save(player: Player): boolean
 	return ok
 end
 
+-- Сброс профиля из админ-панели (AdminService): при выходе вместо профиля пишется новый
+-- (defaultProfile). Квитанции Robux остаются — ProcessReceipt не выдаст старые покупки повторно
+local resetOnClose: { [Player]: boolean } = {}
+
+-- Пометить профиль к сбросу; игрока после этого кикают (AdminService), сброс — в closeProfile.
+-- false — профиля нет или выход уже начат
+function DataService.resetOnLeave(player: Player): boolean
+	local state = states[player]
+	if not profiles[player] or not state or state.closed then
+		return false
+	end
+	resetOnClose[player] = true
+	return true
+end
+
 -- Финальное сохранение со снятием метки. Повторный вызов (PlayerRemoving + BindToClose) — пустой
 local function closeProfile(player: Player)
 	leaderstatsHold[player] = nil
@@ -540,6 +559,13 @@ local function closeProfile(player: Player)
 		return
 	end
 	state.closed = true
+	if resetOnClose[player] then
+		resetOnClose[player] = nil
+		local fresh = defaultProfile()
+		fresh.processedReceipts = p.processedReceipts
+		fresh.receiptLog = p.receiptLog
+		p = fresh
+	end
 	if state.persistent then
 		local startedAt = os.clock()
 		acquire(player.UserId)
