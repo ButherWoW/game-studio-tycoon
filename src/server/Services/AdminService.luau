@@ -603,7 +603,8 @@ end
 handlers.status = function(_ctx: Ctx): Reply
 	return reply(true, "", {
 		contentDay = ReplicatedStorage:GetAttribute("AdminContentDay"),
-		realDay = ContentDrops.dayIndex(),
+		-- По календарю, без сдвига из панели
+		realDay = math.max((os.time() - ContentDrops.launchAt) // 86400, 0),
 		contentAllowed = ContentDrops.adminDayAllowed(),
 		onlyOwners = onlyOwnersHere(),
 		studio = RunService:IsStudio(),
